@@ -7,6 +7,10 @@ on:
         description: "Experimental: compilar o SynthXEX e mostrar o --help no log"
         type: boolean
         default: false
+      testar_limelight:
+        description: "Experimental: testar se a moonlight-common-c compila no libxenon (so mostra erros no log)"
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -79,6 +83,27 @@ jobs:
           export PATH=$DEVKITXENON/bin:$PATH
           make
           ls -l pcbox360.elf pcbox360.elf32
+
+      # EXPERIMENTAL: so confere a sintaxe da moonlight-common-c com o
+      # compilador do Xbox 360 e mostra os erros no log. Nao muda o app.
+      - name: Testar moonlight-common-c (experimental)
+        if: ${{ inputs.testar_limelight }}
+        continue-on-error: true
+        run: |
+          export PATH=$DEVKITXENON/bin:$PATH
+          git clone --recurse-submodules --depth 1 \
+            https://github.com/moonlight-stream/moonlight-common-c "$RUNNER_TEMP/mcc"
+          cd "$RUNNER_TEMP/mcc"
+          ok=0; bad=0
+          for f in src/*.c; do
+            if xenon-gcc -fsyntax-only -m32 -DXENON -Isrc -Ienet/include \
+                 -Inanors -Inanors/deps/obl "$f" > /tmp/out.txt 2>&1; then
+              ok=$((ok+1))
+            else
+              bad=$((bad+1)); echo "=== ERRO em $f"; head -n 12 /tmp/out.txt
+            fi
+          done
+          echo "RESUMO: $ok arquivos ok, $bad com erro"
 
       # EXPERIMENTAL: so compila o SynthXEX e mostra as opcoes dele no log.
       # Ainda nao converte nada. Mande o log para o Claude ligar a conversao.
