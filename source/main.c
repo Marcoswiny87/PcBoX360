@@ -10,6 +10,7 @@
 #include <xenon_soc/xenon_power.h>
 #include "input.h"
 #include "connection.h"
+#include "serverinfo.h"
 
 /* Funcoes de desenho que o libxenon ja tem (apelidos para nao
    depender de como o console.h as declara). */
@@ -225,6 +226,7 @@ int main(void)
     layout_init();
     draw_static();
 
+    static char msgbuf[64];
     const char *msg = "PRONTO. ESCOLHA O IP E TESTE A CONEXAO.";
     int st = 0;
     draw_ui(msg, st);
@@ -260,8 +262,19 @@ int main(void)
                              ip[0], ip[1], ip[2], ip[3]);
                     draw_ui("CONECTANDO...", 1);
                     int r = pcbox_connect(host);
-                    msg = r == 0 ? "SUNSHINE ENCONTRADO!"
-                                 : "FALHOU. CONFIRA O IP E O SUNSHINE.";
+                    if (r == 0) {
+                        char name[32];
+                        int paired = 0;
+                        if (pcbox_serverinfo(host, name, sizeof(name), &paired) == 0)
+                            snprintf(msgbuf, sizeof(msgbuf), "%s: %s", name,
+                                     paired ? "PAREADO" : "AINDA NAO PAREADO");
+                        else
+                            snprintf(msgbuf, sizeof(msgbuf),
+                                     "SUNSHINE ENCONTRADO (SEM DETALHES).");
+                        msg = msgbuf;
+                    } else {
+                        msg = "FALHOU. CONFIRA O IP E O SUNSHINE.";
+                    }
                     st = r == 0 ? 2 : 3;
                     dirty = 1;
                 } else if (row == 2 && PRESS(a)) {
