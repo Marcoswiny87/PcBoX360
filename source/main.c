@@ -7,6 +7,7 @@
 #include <input/input.h>
 #include <network/network.h>
 #include <time/time.h>
+#include <xenon_soc/xenon_power.h>
 #include "input.h"
 #include "connection.h"
 
