@@ -23,25 +23,39 @@ jobs:
             libgmp-dev libmpfr-dev libmpc-dev libpng-dev wget gettext \
             libreadline-dev libncurses-dev
 
-      - name: Cache do toolchain
+      - name: Restaurar cache do toolchain
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /usr/local/xenon
-          key: libxenon-toolchain-v1
+          key: xenon-toolchain-v1
 
-      - name: Compilar libxenon (demora na 1a vez)
-        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Preparar pasta do toolchain
         run: |
-          git clone https://github.com/Free60Project/libxenon.git
-          cd libxenon/toolchain
-          sudo mkdir -p $DEVKITXENON && sudo chown $USER $DEVKITXENON
-          ./build-xenon-toolchain toolchain
-          cd ..
-          export PATH=$DEVKITXENON/bin:$PATH
-          make && make install
+          sudo mkdir -p $DEVKITXENON
+          sudo chown -R $USER $DEVKITXENON
+
+      - name: Baixar libxenon
+        run: git clone https://github.com/Free60Project/libxenon.git "$RUNNER_TEMP/libxenon"
+
+      - name: Compilar toolchain (demora na 1a vez)
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}/libxenon/toolchain
+        run: ./build-xenon-toolchain toolchain
+
+      - name: Salvar cache do toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /usr/local/xenon
+          key: xenon-toolchain-v1
+
+      - name: Instalar libs do libxenon
+        working-directory: ${{ runner.temp }}/libxenon/toolchain
+        run: ./build-xenon-toolchain libxenon
 
       - name: Compilar Pcbox360
+        working-directory: ${{ github.workspace }}
         run: |
           export PATH=$DEVKITXENON/bin:$PATH
           make
