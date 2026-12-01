@@ -2,6 +2,11 @@ name: Build Pcbox360
 
 on:
   workflow_dispatch:
+    inputs:
+      testar_xex:
+        description: "Experimental: compilar o SynthXEX e mostrar o --help no log"
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -16,52 +21,82 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Instalar dependencias
+      - name: Preparar pasta do toolchain
+        run: |
+          sudo mkdir -p $DEVKITXENON
+          sudo chown -R $USER $DEVKITXENON
+
+      # Cache completo (toolchain + libs). Se existir, o build leva ~1 minuto.
+      # Se so existir o cache antigo do toolchain, ele e reaproveitado.
+      - name: Restaurar cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /usr/local/xenon
+          key: xenon-full-v1
+          restore-keys: |
+            xenon-toolchain-v1
+
+      - name: Instalar dependencias (so se nao houver cache completo)
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential git texinfo flex bison \
             libgmp-dev libmpfr-dev libmpc-dev libpng-dev wget gettext \
             libreadline-dev libncurses-dev
 
-      - name: Restaurar cache do toolchain
-        id: cache
-        uses: actions/cache/restore@v4
-        with:
-          path: /usr/local/xenon
-          key: xenon-toolchain-v1
-
-      - name: Preparar pasta do toolchain
-        run: |
-          sudo mkdir -p $DEVKITXENON
-          sudo chown -R $USER $DEVKITXENON
-
-      - name: Baixar libxenon
+      - name: Baixar libxenon (so se nao houver cache completo)
+        if: steps.cache.outputs.cache-hit != 'true'
         run: git clone https://github.com/Free60Project/libxenon.git "$RUNNER_TEMP/libxenon"
 
-      - name: Compilar toolchain (demora na 1a vez)
-        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Compilar toolchain (so se nao houver nenhum cache)
+        if: steps.cache.outputs.cache-matched-key == ''
         working-directory: ${{ runner.temp }}/libxenon/toolchain
         run: ./build-xenon-toolchain toolchain
 
       - name: Salvar cache do toolchain
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-matched-key == ''
         uses: actions/cache/save@v4
         with:
           path: /usr/local/xenon
           key: xenon-toolchain-v1
 
-      - name: Instalar libs do libxenon
+      - name: Instalar libs do libxenon (so se nao houver cache completo)
+        if: steps.cache.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/libxenon/toolchain
         run: ./build-xenon-toolchain libxenon
+
+      - name: Salvar cache completo
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /usr/local/xenon
+          key: xenon-full-v1
 
       - name: Compilar Pcbox360
         working-directory: ${{ github.workspace }}
         run: |
           export PATH=$DEVKITXENON/bin:$PATH
           make
+          ls -l pcbox360.elf pcbox360.elf32
+
+      # EXPERIMENTAL: so compila o SynthXEX e mostra as opcoes dele no log.
+      # Ainda nao converte nada. Mande o log para o Claude ligar a conversao.
+      - name: SynthXEX (experimental)
+        if: ${{ inputs.testar_xex }}
+        continue-on-error: true
+        run: |
+          git clone https://git.aidenisik.scot/FreeChainXenon/SynthXEX "$RUNNER_TEMP/synthxex"
+          cmake -S "$RUNNER_TEMP/synthxex" -B "$RUNNER_TEMP/synthxex/build"
+          cmake --build "$RUNNER_TEMP/synthxex/build" -j2
+          BIN=$(find "$RUNNER_TEMP/synthxex/build" -type f -name 'synthxex*' -perm -u+x | head -n1)
+          echo "Binario: $BIN"
+          "$BIN" --help || "$BIN" -h || true
 
       - name: Enviar resultado
         uses: actions/upload-artifact@v4
         with:
           name: pcbox360
-          path: pcbox360.elf32
+          path: |
+            pcbox360.elf
+            pcbox360.elf32
