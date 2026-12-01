@@ -1,0 +1,53 @@
+name: Build Pcbox360
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      DEVKITXENON: /usr/local/xenon
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git texinfo flex bison \
+            libgmp-dev libmpfr-dev libmpc-dev libpng-dev wget gettext \
+            libreadline-dev libncurses-dev
+
+      - name: Cache do toolchain
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/xenon
+          key: libxenon-toolchain-v1
+
+      - name: Compilar libxenon (demora na 1a vez)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone https://github.com/Free60Project/libxenon.git
+          cd libxenon/toolchain
+          sudo mkdir -p $DEVKITXENON && sudo chown $USER $DEVKITXENON
+          ./build-xenon-toolchain toolchain
+          cd ..
+          export PATH=$DEVKITXENON/bin:$PATH
+          make && make install
+
+      - name: Compilar Pcbox360
+        run: |
+          export PATH=$DEVKITXENON/bin:$PATH
+          make
+
+      - name: Enviar resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: pcbox360
+          path: pcbox360.elf32
