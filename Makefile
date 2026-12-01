@@ -9,7 +9,14 @@ endif
 CC      := xenon-gcc
 CFLAGS  := -O2 -Wall -mcpu=cell -mtune=cell -m32 -fno-pic -mpowerpc64 \
            -DXENON -I$(DEVKITXENON)/usr/include -Isource
-LDFLAGS := -n -T $(DEVKITXENON)/app.lds -L$(DEVKITXENON)/usr/lib/xenon \
+# Acha sozinho a pasta onde esta o libxenon.a
+XENON_LIBDIR := $(patsubst %/,%,$(dir $(firstword $(shell find $(DEVKITXENON) -name libxenon.a 2>/dev/null))))
+
+LDFLAGS := -n -T $(DEVKITXENON)/app.lds \
+           -L$(XENON_LIBDIR) \
+           -L$(DEVKITXENON)/xenon/lib \
+           -L$(DEVKITXENON)/usr/lib \
+           -L$(DEVKITXENON)/usr/lib/xenon \
            -L$(DEVKITXENON)/xenon/lib/32
 LIBS    := -lxenon -lm
 
