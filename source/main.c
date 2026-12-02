@@ -212,6 +212,8 @@ static void draw_ui(const char *msg, int st)
     text(W - 8 * S - text_w(hint, SS), sy + (sh - 7 * SS) / 2, SS, hint, C_DIM);
 }
 
+static int net_ready = 0; /* 1 depois do network_init() */
+
 #define PRESS(f) (c.f && !old.f)
 
 int main(void)
@@ -219,11 +221,14 @@ int main(void)
     xenon_make_it_faster(XENON_SPEED_FULL);
     xenos_init(VIDEO_MODE_AUTO);
     console_init();
+    printf("[1] VIDEO OK\n");
     usb_init();
     usb_do_poll();
-    network_init();
+    printf("[2] CONTROLE OK\n");
+    /* A rede so inicia quando voce testar a conexao (mais abaixo). */
 
     layout_init();
+    printf("[3] TELA %dx%d - DESENHANDO...\n", W, H);
     draw_static();
 
     static char msgbuf[64];
@@ -236,7 +241,7 @@ int main(void)
 
     for (;;) {
         usb_do_poll();
-        network_poll();
+        if (net_ready) network_poll();
 
         if (get_controller_data(&c, 0)) {
             int dirty = 0;
@@ -260,6 +265,11 @@ int main(void)
                     char host[32];
                     snprintf(host, sizeof(host), "%d.%d.%d.%d",
                              ip[0], ip[1], ip[2], ip[3]);
+                    if (!net_ready) {
+                        draw_ui("INICIANDO A REDE...", 1);
+                        network_init();
+                        net_ready = 1;
+                    }
                     draw_ui("CONECTANDO...", 1);
                     int r = pcbox_connect(host);
                     if (r == 0) {
