@@ -216,7 +216,7 @@ static int net_ready = 0; /* 1 depois do network_init() */
 
 #define PRESS(f) (c.f && !old.f)
 
-int main(void)
+static int ui_main(void)
 {
     xenon_make_it_faster(XENON_SPEED_FULL);
     xenos_init(VIDEO_MODE_AUTO);
@@ -299,4 +299,86 @@ int main(void)
         mdelay(30);
     }
     return 0;
+}
+
+/* ---------- MODO SEGURO: so texto, no estilo da versao 1 ---------- */
+static void safe_draw(const char *msg)
+{
+    console_clrscr();
+    printf("\n  === PCBOX360 (MODO SEGURO) ===\n\n  IP DO PC:  ");
+    for (int i = 0; i < 4; i++) {
+        printf(i == sel ? "[%d]" : " %d ", ip[i]);
+        if (i < 3) printf(".");
+    }
+    printf("\n\n  ESQ/DIR = CAMPO   CIMA/BAIXO = VALOR\n");
+    printf("  A = TESTAR   START = SAIR\n\n  %s\n", msg);
+}
+
+static int safe_main(void)
+{
+    xenon_make_it_faster(XENON_SPEED_FULL);
+    xenos_init(VIDEO_MODE_AUTO);
+    console_init();
+    usb_init();
+    usb_do_poll();
+
+    static char msgbuf[64];
+    const char *msg = "PRONTO.";
+    safe_draw(msg);
+
+    struct controller_data_s old, c;
+    memset(&old, 0, sizeof(old));
+
+    for (;;) {
+        usb_do_poll();
+        if (net_ready) network_poll();
+
+        if (get_controller_data(&c, 0)) {
+            if (PRESS(start)) break;
+            if (PRESS(right) && sel < 3) sel++;
+            if (PRESS(left) && sel > 0) sel--;
+            if (PRESS(up)) ip[sel] = (ip[sel] + 1) % 256;
+            if (PRESS(down)) ip[sel] = (ip[sel] + 255) % 256;
+            if (PRESS(a)) {
+                char host[32];
+                snprintf(host, sizeof(host), "%d.%d.%d.%d",
+                         ip[0], ip[1], ip[2], ip[3]);
+                if (!net_ready) {
+                    safe_draw("INICIANDO A REDE...");
+                    network_init();
+                    net_ready = 1;
+                }
+                safe_draw("CONECTANDO...");
+                if (pcbox_connect(host) == 0) {
+                    char name[32];
+                    int paired = 0;
+                    if (pcbox_serverinfo(host, name, sizeof(name), &paired) == 0)
+                        snprintf(msgbuf, sizeof(msgbuf), "%s: %s", name,
+                                 paired ? "PAREADO" : "AINDA NAO PAREADO");
+                    else
+                        snprintf(msgbuf, sizeof(msgbuf), "SUNSHINE ENCONTRADO.");
+                    msg = msgbuf;
+                } else {
+                    msg = "FALHOU. CONFIRA O IP E O SUNSHINE.";
+                }
+            }
+            input_send(&c);
+            old = c;
+            safe_draw(msg);
+        }
+        mdelay(30);
+    }
+    return 0;
+}
+
+/* PCBOX_SAFE e definido so no pcbox360-seguro.elf32 (veja o Makefile) */
+#ifdef PCBOX_SAFE
+# define SAFE_BUILD 1
+#else
+# define SAFE_BUILD 0
+#endif
+
+int main(void)
+{
+    return SAFE_BUILD ? safe_main() : ui_main();
 }
