@@ -11,6 +11,10 @@ on:
         description: "Experimental: testar se a moonlight-common-c compila no libxenon (so mostra erros no log)"
         type: boolean
         default: false
+      testar_libs:
+        description: "Experimental: testar se mbedTLS (criptografia) e FFmpeg (H.264) compilam no libxenon"
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -94,16 +98,67 @@ jobs:
           git clone --recurse-submodules --depth 1 \
             https://github.com/moonlight-stream/moonlight-common-c "$RUNNER_TEMP/mcc"
           cd "$RUNNER_TEMP/mcc"
+          # Cabecalhos que o libxenon nao tem viram arquivos VAZIOS (so no teste),
+          # para o compilador chegar nos proximos erros de verdade.
+          STUBS="$RUNNER_TEMP/stubs"; mkdir -p "$STUBS"
+          : > /tmp/all.txt
           ok=0; bad=0
           for f in src/*.c; do
-            if xenon-gcc -fsyntax-only -m32 -DXENON -Isrc -Ienet/include \
-                 -Inanors -Inanors/deps/obl "$f" > /tmp/out.txt 2>&1; then
-              ok=$((ok+1))
-            else
+            r=1
+            for try in $(seq 1 30); do
+              if xenon-gcc -fsyntax-only -m32 -DXENON -I"$STUBS" -Isrc -Ienet/include \
+                   -Inanors -Inanors/deps/obl "$f" > /tmp/out.txt 2>&1; then
+                r=0; break
+              fi
+              h=$(grep -o 'fatal error: [^:]*: No such file' /tmp/out.txt | head -n1 \
+                  | sed 's/fatal error: //; s/: No such file//')
+              if [ -n "$h" ]; then
+                mkdir -p "$STUBS/$(dirname "$h")"; : > "$STUBS/$h"
+              else
+                break
+              fi
+            done
+            if [ "$r" = 0 ]; then ok=$((ok+1)); else
               bad=$((bad+1)); echo "=== ERRO em $f"; head -n 12 /tmp/out.txt
+              grep 'error' /tmp/out.txt >> /tmp/all.txt
             fi
           done
           echo "RESUMO: $ok arquivos ok, $bad com erro"
+          echo "--- Cabecalhos que o libxenon NAO tem:"
+          (cd "$STUBS" && find . -type f | sort)
+          echo "--- Erros mais comuns:"
+          sed 's/^[^ ]* //' /tmp/all.txt | sort | uniq -c | sort -rn | head -n 25
+
+      # EXPERIMENTAL: ve se mbedTLS e FFmpeg (so H.264) compilam com o compilador
+      # do Xbox 360. Nao muda o app. Mostra so o resumo e o final dos erros.
+      - name: Testar mbedTLS e FFmpeg (experimental)
+        if: ${{ inputs.testar_libs }}
+        continue-on-error: true
+        run: |
+          export PATH=$DEVKITXENON/bin:$PATH
+          echo "===== mbedTLS ====="
+          git clone --depth 1 --branch mbedtls-3.6.2 \
+            https://github.com/Mbed-TLS/mbedtls "$RUNNER_TEMP/mbed" || true
+          cd "$RUNNER_TEMP/mbed" && ok=0 && bad=0
+          for f in library/*.c; do
+            if xenon-gcc -fsyntax-only -m32 -Iinclude -Ilibrary "$f" > /tmp/m.txt 2>&1
+            then ok=$((ok+1)); else bad=$((bad+1)); echo "ERRO $f"; head -n 4 /tmp/m.txt; fi
+          done
+          echo "RESUMO mbedTLS: $ok ok, $bad com erro"
+          echo "===== FFmpeg (so decoder H.264) ====="
+          cd "$RUNNER_TEMP"
+          git clone --depth 1 --branch n7.1 https://github.com/FFmpeg/FFmpeg ffmpeg || true
+          cd ffmpeg
+          ./configure --enable-cross-compile --cross-prefix=xenon- --cc=xenon-gcc \
+            --arch=ppc --target-os=none --disable-everything --disable-programs \
+            --disable-doc --disable-network --disable-avdevice --disable-avformat \
+            --disable-avfilter --disable-swscale --disable-swresample --disable-postproc \
+            --disable-asm --disable-pthreads --enable-decoder=h264 --enable-parser=h264 \
+            --extra-cflags="-m32 -mcpu=cell" > /tmp/ff.txt 2>&1 \
+            || { echo "FFmpeg configure FALHOU:"; tail -n 25 /tmp/ff.txt; tail -n 25 ffbuild/config.log; exit 1; }
+          make -j2 libavcodec/libavcodec.a > /tmp/ffm.txt 2>&1 \
+            && echo "FFmpeg libavcodec: COMPILOU" \
+            || { echo "FFmpeg make FALHOU:"; grep -m5 -B2 -A3 'error' /tmp/ffm.txt; tail -n 15 /tmp/ffm.txt; }
 
       # EXPERIMENTAL: so compila o SynthXEX e mostra as opcoes dele no log.
       # Ainda nao converte nada. Mande o log para o Claude ligar a conversao.
@@ -122,6 +177,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pcbox360
-          path: |
-            pcbox360.elf
-            pcbox360.elf32
+          path: pcbox360.elf32
