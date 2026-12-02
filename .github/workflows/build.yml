@@ -86,10 +86,11 @@ jobs:
         run: |
           export PATH=$DEVKITXENON/bin:$PATH
           make
-          ls -l pcbox360.elf pcbox360.elf32
+          ls -l pcbox360.elf32 pcbox360-seguro.elf32
 
-      # EXPERIMENTAL: so confere a sintaxe da moonlight-common-c com o
-      # compilador do Xbox 360 e mostra os erros no log. Nao muda o app.
+      # EXPERIMENTAL: confere a sintaxe da moonlight-common-c e do ENet com o
+      # compilador do Xbox 360, usando os cabecalhos de compatibilidade da
+      # pasta port/include. Nao muda o app. Mostra os erros no log.
       - name: Testar moonlight-common-c (experimental)
         if: ${{ inputs.testar_limelight }}
         continue-on-error: true
@@ -97,17 +98,22 @@ jobs:
           export PATH=$DEVKITXENON/bin:$PATH
           git clone --recurse-submodules --depth 1 \
             https://github.com/moonlight-stream/moonlight-common-c "$RUNNER_TEMP/mcc"
+          [ -d "$RUNNER_TEMP/mbed" ] || git clone --depth 1 --branch mbedtls-3.6.2 \
+            https://github.com/Mbed-TLS/mbedtls "$RUNNER_TEMP/mbed"
           cd "$RUNNER_TEMP/mcc"
-          # Cabecalhos que o libxenon nao tem viram arquivos VAZIOS (so no teste),
-          # para o compilador chegar nos proximos erros de verdade.
+          # Cabecalhos que o libxenon nao tem e que NAO estao em port/include
+          # viram arquivos VAZIOS (so no teste).
           STUBS="$RUNNER_TEMP/stubs"; mkdir -p "$STUBS"
           : > /tmp/all.txt
           ok=0; bad=0
-          for f in src/*.c; do
+          for f in src/*.c enet/callbacks.c enet/compress.c enet/host.c enet/list.c \
+                   enet/packet.c enet/peer.c enet/protocol.c enet/unix.c; do
             r=1
             for try in $(seq 1 30); do
-              if xenon-gcc -fsyntax-only -m32 -DXENON -I"$STUBS" -Isrc -Ienet/include \
-                   -Inanors -Inanors/deps/obl "$f" > /tmp/out.txt 2>&1; then
+              if xenon-gcc -fsyntax-only -m32 -DXENON -DUSE_MBEDTLS \
+                   -I"$GITHUB_WORKSPACE/port/include" -I"$STUBS" -Isrc -Ienet/include \
+                   -Inanors -Inanors/deps/obl -I"$RUNNER_TEMP/mbed/include" \
+                   "$f" > /tmp/out.txt 2>&1; then
                 r=0; break
               fi
               h=$(grep -o 'fatal error: [^:]*: No such file' /tmp/out.txt | head -n1 \
@@ -124,7 +130,7 @@ jobs:
             fi
           done
           echo "RESUMO: $ok arquivos ok, $bad com erro"
-          echo "--- Cabecalhos que o libxenon NAO tem:"
+          echo "--- Cabecalhos que o libxenon NAO tem (alem dos de port/include):"
           (cd "$STUBS" && find . -type f | sort)
           echo "--- Erros mais comuns:"
           sed 's/^[^ ]* //' /tmp/all.txt | sort | uniq -c | sort -rn | head -n 25
@@ -137,24 +143,33 @@ jobs:
         run: |
           export PATH=$DEVKITXENON/bin:$PATH
           echo "===== mbedTLS ====="
-          git clone --depth 1 --branch mbedtls-3.6.2 \
-            https://github.com/Mbed-TLS/mbedtls "$RUNNER_TEMP/mbed" || true
-          cd "$RUNNER_TEMP/mbed" && ok=0 && bad=0
+          [ -d "$RUNNER_TEMP/mbed" ] || git clone --depth 1 --branch mbedtls-3.6.2 \
+            https://github.com/Mbed-TLS/mbedtls "$RUNNER_TEMP/mbed"
+          cd "$RUNNER_TEMP/mbed"
+          for n in MBEDTLS_NET_C MBEDTLS_HAVE_TIME_DATE MBEDTLS_HAVE_TIME MBEDTLS_FS_IO \
+                   MBEDTLS_PSA_ITS_FILE_C MBEDTLS_PSA_CRYPTO_STORAGE_C MBEDTLS_TIMING_C; do
+            python3 scripts/config.py unset $n || true
+          done
+          ok=0; bad=0
           for f in library/*.c; do
             if xenon-gcc -fsyntax-only -m32 -Iinclude -Ilibrary "$f" > /tmp/m.txt 2>&1
             then ok=$((ok+1)); else bad=$((bad+1)); echo "ERRO $f"; head -n 4 /tmp/m.txt; fi
           done
           echo "RESUMO mbedTLS: $ok ok, $bad com erro"
           echo "===== FFmpeg (so decoder H.264) ====="
+          LIBDIR=$(dirname "$(find $DEVKITXENON -name libxenon.a | head -n1)")
+          echo "libxenon.a em: $LIBDIR"
           cd "$RUNNER_TEMP"
-          git clone --depth 1 --branch n7.1 https://github.com/FFmpeg/FFmpeg ffmpeg || true
+          [ -d ffmpeg ] || git clone --depth 1 --branch n7.1 https://github.com/FFmpeg/FFmpeg ffmpeg
           cd ffmpeg
           ./configure --enable-cross-compile --cross-prefix=xenon- --cc=xenon-gcc \
             --arch=ppc --target-os=none --disable-everything --disable-programs \
             --disable-doc --disable-network --disable-avdevice --disable-avformat \
             --disable-avfilter --disable-swscale --disable-swresample --disable-postproc \
             --disable-asm --disable-pthreads --enable-decoder=h264 --enable-parser=h264 \
-            --extra-cflags="-m32 -mcpu=cell" > /tmp/ff.txt 2>&1 \
+            --extra-cflags="-m32 -mcpu=cell -mtune=cell -fno-pic" \
+            --extra-ldflags="-m32 -n -T $DEVKITXENON/app.lds -L$LIBDIR" \
+            --extra-libs="-lxenon -lm" > /tmp/ff.txt 2>&1 \
             || { echo "FFmpeg configure FALHOU:"; tail -n 25 /tmp/ff.txt; tail -n 25 ffbuild/config.log; exit 1; }
           make -j2 libavcodec/libavcodec.a > /tmp/ffm.txt 2>&1 \
             && echo "FFmpeg libavcodec: COMPILOU" \
@@ -177,4 +192,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pcbox360
-          path: pcbox360.elf32
+          path: |
+            pcbox360.elf32
+            pcbox360-seguro.elf32
